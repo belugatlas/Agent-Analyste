@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import http from "http";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import fs from "fs";
@@ -49,7 +50,10 @@ function mapTemperatureToThinkingLevel(temp: number): "low" | "medium" | "high" 
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const server = http.createServer(app);
+  const preferredPort = Number.parseInt(process.env.PORT || "3000", 10);
+  const basePort = Number.isFinite(preferredPort) && preferredPort > 0 ? preferredPort : 3000;
+  const maxPortAttempts = 20;
 
   app.use(express.json({ limit: "50mb" }));
 
@@ -685,7 +689,7 @@ async function startServer() {
 
   if (process.env.NODE_ENV !== "production" || !indexHtmlExists) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: { server } },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -696,9 +700,25 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on port ${PORT}`);
-  });
+  const listen = (port: number, attempt: number) => {
+    server.once("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EADDRINUSE" && attempt < maxPortAttempts) {
+        const nextPort = port + 1;
+        console.warn(`Port ${port} already in use, trying ${nextPort}...`);
+        listen(nextPort, attempt + 1);
+        return;
+      }
+      throw err;
+    });
+
+    server.listen(port, "0.0.0.0", () => {
+      const address = server.address();
+      const actualPort = typeof address === "object" && address ? address.port : port;
+      console.log(`Server running on port ${actualPort}`);
+    });
+  };
+
+  listen(basePort, 0);
 }
 
 startServer();
